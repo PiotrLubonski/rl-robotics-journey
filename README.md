@@ -236,4 +236,74 @@ uv run pytest
 uv run python experiments/week09/robustness.py runs/week08/sac_arm_cossin_vel1_50000_seed0
 uv run python experiments/week09/robustness.py --hand
 uv run python experiments/week09/plot_robustness.py
+
+## Tydzień 10: SO-101 w MuJoCo
+
+Model prawdziwego ramienia SO-101 z MuJoCo Menagerie (Apache-2.0, `src/rl_journey/assets/so101`):
+6 stawów, siłowniki pozycyjne z parametrami serwa STS3215 12 V (wzmocnienie ok. 998 N·m/rad, limit 2,94 N·m),
+zasięg chwytaka do 44 cm. Na nim własne środowisko `SO101Reach-v0`: chwytak ma dojechać do celu w przestrzeni.
+
+- **Akcja:** zmiana kąta docelowego 5 stawów (bez szczęk chwytaka), najwyżej 0,05 rad na krok; 20 decyzji na sekundę (10 kroków fizyki po 5 ms).
+- **Obserwacja:** 24 liczby (kąty, prędkości, kąty docelowe, pozycja chwytaka, cel, wektor chwytak→cel).
+- **Cel:** pozycja chwytaka w losowej pozie (80% zakresu każdego stawu), 2–30 cm nad stołem i 12–38 cm od osi podstawy, więc każdy cel da się osiągnąć.
+- **Nagroda:** −odległość − 0,01·Σa². **Sukces:** chwytak bliżej niż 2 cm na końcu epizodu (100 kroków = 5 s).
+
+72 testy pytest, m.in. znana pozycja chwytaka z modelu i cel zgodny z pozą, z której go wylosowano.
+
+Wszystkie wyniki: 1 seed treningu, ocena na tych samych 200 celach (seedy 1000–1199).
+
+### Uczenie i punkt odniesienia
+
+| Wariant | Sukces | Nie domknął | Nie trafił | Koniec od celu (średnio) | Czas treningu (CPU) |
+|---|---|---|---|---|---|
+| nic nie robi | 0% | | | 28,6 cm (na starcie 28,6 cm) | |
+| losowy agent | 0% (dotknął choć raz: 0%) | | | 31,3 cm | |
+| SAC, 50 tys. kroków | 39,5% | 14,0% | 46,5% | 3,9 cm | 11,6 min |
+| SAC, 150 tys. kroków | 72,5% | 13,0% | 14,5% | 2,1 cm | 36,3 min |
+| SAC, 300 tys. kroków | 94,0% | 3,0% | 3,0% | 0,9 cm | 78,2 min |
+| ręczny regulator (numeryczna IK: jakobian z MuJoCo, krok po kroku) | 98,5% | | | 0,4 cm | bez uczenia |
+
+„Nie domknął” = był w progu 2 cm, ale skończył poza nim; „nie trafił” = ani razu w progu.
+
+### Gdzie są porażki
+
+![SO-101: postęp i kierunek celu](docs/img/week10_so101.png)
+
+| Grupa celów | n | SAC 150 tys. | SAC 300 tys. | ręczny regulator |
+|---|---|---|---|---|
+| blisko osi podstawy (12–20 cm) | 27 | 37,0% | 92,6% | 100% |
+| średnio (20–28 cm) | 67 | 85,1% | 100% | 100% |
+| daleko (28–38 cm) | 106 | 73,6% | 90,6% | 97,2% |
+| nisko nad stołem (2–10 cm) | 57 | 52,6% | 91,2% | 100% |
+| środek (10–20 cm) | 68 | 86,8% | 100% | 100% |
+| wysoko (20–30 cm) | 75 | 74,7% | 90,7% | 96,0% |
+| przodem (obrót podstawy < 70°) | 150 | 79,3% | 100% | 100% |
+| z boku (70–110°) | 46 | 56,5% | 82,6% | 100% |
+| za plecami (> 110°) | 4 | 0% | 0% | 25% |
+
+„Obrót” = o ile musiałaby się obrócić podstawa, żeby ramię wyciągnięte przodem celowało w cel.
+
+### Wnioski
+
+1. **Regulator jako grupa kontrolna oddziela „fizycznie za trudne” od „jeszcze nienauczone”.** Po 150 tys. kroków SAC miał blisko podstawy 37%, a regulator 100%, więc był to problem uczenia. Po 300 tys. kroków SAC ma tam 92,6%.
+2. **SAC uczy się po kolei:** najpierw cele przed sobą (79% → 100%), potem z boku (57% → 83%), za plecami wcale (0 z 4). Wszystkie 12 porażek po 300 tys. kroków to cele z boku albo za plecami i prawie-sukcesy (2,1–7,6 cm od celu). Podejrzenie do sprawdzenia: przy dużym obrocie podstawy (70° to ok. 24 kroki po 0,05 rad) zostaje mniej czasu na dokładny dojazd.
+3. **Numeryczna IK ma lokalne minima.** Regulator przegrywa tylko na 3 celach za plecami: obraca podstawę do granicy ±110° i staje 24–32 cm od celu, choć cel pochodzi z osiągalnej pozy (ramię odchylone do tyłu). Każdy krok w stronę tamtego rozwiązania najpierw oddala chwytak od celu, a metoda „zawsze trochę bliżej” takiego kroku nie zrobi. Lekarstwo z praktyki: wiele startów (jak TRAC-IK w MoveIt). Analityczna IK (wzór) nie ma takich pułapek, ale dla 5–6 stawów trudno ją napisać.
+4. **Zakres celów to decyzja projektowa.** Cele za plecami to 2% zadań; zostały, żeby wszystkie modele oceniać na tych samych 200 celach. Na prawdziwym stole klocki leżą przed ramieniem.
+
+### Ograniczenia
+
+- Jeden seed treningu na wariant. Przy 200 epizodach szum oceny to ok. ±7 pp przy wynikach 50–70% i ok. ±3 pp przy 94%; grupy z małym n (za plecami: 4) opisuję tylko słownie.
+- Symulacja ma idealne czujniki kątów, bez luzów w przekładniach i opóźnień komunikacji; prawdziwe ramię będzie się różnić.
+
+### Jak odtworzyć
+
+```bash
+uv sync
+uv run pytest
+uv run python experiments/week10/baseline_so101.py
+uv run python experiments/week10/train_so101.py --steps 300000 --seed 0
+uv run python experiments/week10/diagnose_so101.py
+uv run python experiments/week10/plot_week10.py
+uv run mjpython experiments/week10/watch_so101.py --hand --seed 1014   # macOS; na Windowsie/Linuksie: python
+```
 ```
