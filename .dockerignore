@@ -1,0 +1,7 @@
+# czego nie kopiować do obrazu
+.venv
+.git
+runs
+media
+.pytest_cache
+**/__pycache__
