@@ -1,8 +1,6 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("Box2D")
-
 from rl_journey.core import ppo_updates, q_update, smooth_penalty, td_target
 
 

@@ -14,4 +14,4 @@ RUN uv sync --frozen --no-install-project
 COPY . .
 RUN uv sync --frozen
 
-CMD ["uv", "run", "pytest"]
+CMD ["uv", "run","--no-sync", "pytest"]
