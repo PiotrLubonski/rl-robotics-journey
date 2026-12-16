@@ -1,0 +1,17 @@
+# Tydzień 12: symulacja SO-101 i podgląd częstotliwości jedną komendą
+services:
+  symulacja:
+    build: docker/ros-sim
+    image: ros-sim
+    volumes:
+      - ./src:/src:ro          # nasz pakiet rl_journey (środowisko i regulator)
+      - ./ros:/ros:ro          # skrypty węzłów
+    environment:
+      PYTHONPATH: /src
+    working_dir: /ros
+    command: python3 so101_stan.py
+  podglad:
+    build: docker/ros-sim
+    image: ros-sim
+    depends_on: [symulacja]
+    command: ros2 topic hz /joint_states
