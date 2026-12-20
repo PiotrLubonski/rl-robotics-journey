@@ -307,3 +307,53 @@ uv run python experiments/week10/plot_week10.py
 uv run mjpython experiments/week10/watch_so101.py --hand --seed 1014   # macOS; na Windowsie/Linuksie: python
 ```
 ```
+## Tygodnie 11–12: Docker i ROS 2
+
+### Docker: te same testy w trzech miejscach
+
+Obraz testowy (`Dockerfile`): `python:3.12-slim-trixie`, uv, dwa kroki `uv sync` (najpierw paczki, potem kod), `.dockerignore` bez `.venv` z Maca.
+
+| Gdzie | System + procesor | Testy |
+|---|---|---|
+| MacBook (natywnie) | macOS, ARM | 72 passed |
+| kontener na Macu | Linux, ARM | 72 passed |
+| CI (GitHub Actions) | Linux, x86 | 72 passed |
+
+Co z tego wyszło (z pomiarami):
+
+- **Platforma decyduje, co się instaluje.** `box2d` nie ma gotowej paczki dla Linuksa na ARM, więc w `pyproject.toml` dostał znacznik platformy. PyTorch z PyPI przynosił na Linuksie biblioteki CUDA (`nvidia` 3,3 GB + `triton` 0,8 GB), bezużyteczne bez karty NVIDIA. Po przejściu na PyTorcha bez CUDA tylko dla Linuksa (`[tool.uv.sources]`, indeks `pytorch-cpu`): obraz **9,61 → 1,94 GB**, `.venv` w kontenerze 5,6 → 1,2 GB, czas CI ok. **41 → 20 s**.
+- **Warstwy i pamięć podręczna:** pierwsze budowanie 2 min 5 s, po zmianie kodu 2,7 s (paczki z pamięci), przy identycznych plikach 0,4 s.
+- **Najpierw diagnoza, potem naprawa:** `grep` trafił w komentarz o LunarLanderze i niepotrzebnie pominąłem 11 testów w kontenerze. Po sprawdzeniu, że żaden test nie używa Box2D, pominięcie usunięte.
+
+Wersja ROS 2: **Jazzy** (pakiety SO-101/SO-100 dla ROS 2 są pod Jazzy, wsparcie do 2029). Oficjalny obraz `ros:jazzy-ros-base-noble` działa natywnie na ARM (Mac M6).
+
+### ROS 2: pierwsze węzły i QoS (`ros/`)
+
+`moj_talker.py` / `moj_listener.py` (rclpy, klasa `Node`, timer, callbacki): nadawca co 0,5 s, zmierzone **2,000 Hz** (odstępy 0,494–0,505 s). QoS ustawiane z linii poleceń (`qos_opcje.py`):
+
+| Nadawca | Słuchacz | Wynik |
+|---|---|---|
+| volatile | volatile, start ok. 22 s później | od wiadomości 45, bez historii |
+| transient_local, depth 5 | transient_local, start ok. 11 s później | od razu 18–22 (5 wiadomości w 1,5 ms), potem na żywo |
+| transient_local, depth 5 | volatile | od bieżącej, bez historii |
+| best_effort | reliable | nic + ostrzeżenie „incompatible QoS … RELIABILITY” |
+
+Odkrywanie węzłów (DDS): ten sam topik w tej samej sieci Dockera słychać bez podawania adresów; inna nazwa topiku albo inna sieć daje ciszę.
+
+### Symulacja SO-101 jako węzeł ROS 2
+
+`ros/so101_stan.py`: SO101Reach (MuJoCo) z ręcznym regulatorem nadaje `sensor_msgs/JointState` na `/joint_states` co 0,05 s (zmierzone **19,97–20,00 Hz**): 5 nazw stawów ramienia, kąty i prędkości. Obraz `docker/ros-sim` (ROS 2 Jazzy + `numpy<2`, MuJoCo, Gymnasium, pytest) i `compose.yaml` (symulacja + podgląd `ros2 topic hz`).
+
+`ros/test_so101_stan.py`: 3 testy węzła z atrapą nadajnika (zamiast wysyłać do ROS 2, zapisuje wiadomości na listę): nazwy stawów, kąty i prędkości zgodne z symulacją, nowy epizod po 100 krokach. Chodzą w kontenerze (ok. 0,4 s) i w CI (`.github/workflows/ros.yml`). Psucie (4 nazwy zamiast 5): czerwony tylko test nazw, pozostałe dwa zielone.
+
+### Jak uruchomić
+
+```bash
+docker build -t rl-journey . && docker run --rm rl-journey                           # 72 testy w kontenerze
+docker compose up                                                                     # symulacja SO-101 + podgląd 20 Hz
+docker compose run --rm symulacja python3 -m pytest -v -p no:cacheprovider /ros       # testy węzła
+```
+
+### Ograniczenia
+
+Docker na Macu nie daje kontenerom karty graficznej ani prostego dostępu do USB, więc Gazebo i prawdziwe ramię w ROS 2 pójdą później na Ubuntu.

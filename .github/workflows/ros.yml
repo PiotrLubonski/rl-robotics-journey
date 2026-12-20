@@ -1,0 +1,13 @@
+# Tydzień 12: testy węzła ROS 2 (symulacja SO-101) w kontenerze przy każdym pushu
+name: ros
+on: [push, pull_request]
+jobs:
+  testy-ros:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zbuduj obraz ROS 2 z symulacją
+        run: docker compose build symulacja
+      - name: Testy węzła w kontenerze
+        # -T: bez terminala, bo w CI nikt nie siedzi przy klawiaturze
+        run: docker compose run --rm -T symulacja python3 -m pytest -v -p no:cacheprovider /ros
